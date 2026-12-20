@@ -1,0 +1,26 @@
+# Default configuration for polytrading-bot-trading.
+# All distances are expressed in multiples of ATR so the same values
+# work across assets and timeframes.
+
+data:
+  exchange: bybit          # any ccxt exchange id
+  market_type: spot        # spot | swap | future (what the exchange calls it)
+  symbol: BTC/USDT
+  timeframe: 5m
+  since: "2025-01-01"      # first candle to download (UTC)
+  root: data               # where parquet files are stored
+
+levels:
+  atr_period: 14
+  pivot_left: 10           # bars to the left that must be lower (highs) / higher (lows)
+  pivot_right: 10          # bars to the right -> also the confirmation delay
+  merge_atr: 0.5           # a new pivot within this distance of a level joins it
+  zone_pad_atr: 0.15       # padding around pivot prices -> "touch" tolerance
+  max_zone_atr: 1.0        # zones never get thicker than this
+  bounce_atr: 1.0          # reaction needed after a touch to count as a bounce
+  reaction_window: 12      # bars allowed for that reaction
+  max_breaks: 4            # level is retired after this many crossings
+  max_dist_atr: 40         # level is retired when price is this far away
+  max_age_bars: null       # optional hard age limit
+  score_decay_bars: 2000   # recency decay used in the heuristic strength score
+  near_atr: 0.5            # radius for the "levels nearby" feature
