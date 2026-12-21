@@ -77,3 +77,9 @@ def find_gaps(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
 def timeframe_to_ms(timeframe: str) -> int:
     units = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
     return int(timeframe[:-1]) * units[timeframe[-1]]
+
+
+def to_utc(ts) -> pd.Timestamp:
+    """Any date-like (string, datetime, Timestamp, naive or tz-aware) -> tz-aware UTC Timestamp."""
+    t = pd.Timestamp(ts)
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")

@@ -7,7 +7,7 @@ import time
 
 import pandas as pd
 
-from .schema import timeframe_to_ms, to_ohlcv
+from .schema import timeframe_to_ms, to_ohlcv, to_utc
 
 log = logging.getLogger(__name__)
 
@@ -37,8 +37,8 @@ def fetch_ohlcv(
     ex = exchange or make_exchange(exchange_id, market_type)
     tf_ms = timeframe_to_ms(timeframe)
     now_ms = int(time.time() * 1000)
-    since_ms = int(pd.Timestamp(since, tz="UTC").value // 1_000_000) if since else now_ms - 1000 * tf_ms
-    until_ms = int(pd.Timestamp(until, tz="UTC").value // 1_000_000) if until else now_ms
+    since_ms = int(to_utc(since).value // 1_000_000) if since is not None else now_ms - 1000 * tf_ms
+    until_ms = int(to_utc(until).value // 1_000_000) if until is not None else now_ms
 
     rows: list[list] = []
     cursor = since_ms

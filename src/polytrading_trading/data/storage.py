@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .schema import to_ohlcv, validate_ohlcv
+from .schema import to_ohlcv, to_utc, validate_ohlcv
 
 
 def symbol_slug(symbol: str) -> str:
@@ -37,9 +37,9 @@ def update_ohlcv(root, exchange, market_type, symbol, timeframe, since, fetcher=
     path = ohlcv_path(root, exchange, market_type, symbol, timeframe)
     if path.exists():
         old = load_ohlcv(path)
-        start = old.index[-1] if len(old) else pd.Timestamp(since, tz="UTC")
+        start = old.index[-1] if len(old) else to_utc(since)
     else:
-        old, start = None, pd.Timestamp(since, tz="UTC")
+        old, start = None, to_utc(since)
     new = fetcher(symbol=symbol, timeframe=timeframe, since=start, exchange_id=exchange, market_type=market_type)
     df = new if old is None else to_ohlcv(pd.concat([old, new]))
     save_ohlcv(df, path)
