@@ -74,3 +74,24 @@ def test_random_baseline_is_flat_on_random_walk():
     tr = triple_barrier(df, random_entries(df, 8000, seed=3), 2, 1, 48)
     r = tr["r_mult"]
     assert abs(r.mean()) < 3 * r.std() / np.sqrt(len(r)) + 0.02  # no free edge from the labeling rules
+
+
+def test_entry_bar_exit_is_at_the_barrier_not_the_close():
+    # entry at 100, ATR 1 -> TP 102; the entry candle closes at 106 (far beyond TP)
+    highs = [100.5] * 20 + [106.5, 107, 107]
+    lows = [99.5] * 20 + [99.8, 105, 105]
+    closes = [100.0] * 20 + [106.0, 106, 106]
+    df = _frame(highs, lows, closes)
+    ev = pd.DataFrame({"side": ["long"], "idx": [20], "entry_price": [100.0], "atr": [1.0]})
+    tr = triple_barrier(df, ev, tp_atr=2, sl_atr=1, max_bars=2)
+    assert tr.loc[0, "outcome"] == "tp" and tr.loc[0, "r_mult"] == 2.0 and tr.loc[0, "exit_on_entry_bar"]
+
+
+def test_entry_at_close_starts_on_next_bar():
+    highs = [100.5] * 20 + [106.5, 106.2, 108.5]
+    lows = [99.5] * 20 + [99.8, 105.5, 106]
+    closes = [100.0] * 20 + [106.0, 106, 108]
+    df = _frame(highs, lows, closes)
+    ev = pd.DataFrame({"side": ["long"], "idx": [20], "entry_price": [106.0], "atr": [1.0]})
+    tr = triple_barrier(df, ev, tp_atr=2, sl_atr=1, max_bars=2, entry_at_close=True)
+    assert tr.loc[0, "outcome"] == "tp" and tr.loc[0, "bars_held"] == 2 and tr.loc[0, "r_mult"] == 2.0

@@ -4,6 +4,8 @@
     python scripts/study_bud.py --csv my_btc.csv
     python scripts/study_bud.py --synthetic             # fake data: should show NO edge
     python scripts/study_bud.py --tp 2 --sl 1 --max-bars 48
+    python scripts/study_bud.py --entry close           # enter at the trigger candle's close (no intrabar ambiguity)
+    python scripts/study_bud.py --resample 1h           # build 15m / 1h / 4h candles from the stored data
     python scripts/study_bud.py --holdout               # ONLY at the very end: also evaluates the last 30%
 
 Writes out/bud/<name>/: report.md, trades.parquet, baseline.parquet, by_length.png
@@ -19,6 +21,7 @@ import pandas as pd
 from polytrading_trading.config import load_config
 from polytrading_trading.data.schema import to_ohlcv
 from polytrading_trading.data.storage import load_ohlcv, ohlcv_path, symbol_slug
+from polytrading_trading.indicators.volatility import atr as atr_fn
 from polytrading_trading.data.synthetic import synthetic_ohlcv
 from polytrading_trading.patterns.bud import BudConfig, detect_buds
 from polytrading_trading.research.labeling import random_entries, triple_barrier
@@ -26,7 +29,7 @@ from polytrading_trading.research.plots import plot_buckets
 from polytrading_trading.research.stats import compare, table
 
 COLS = ["n", "win_rate", "win_lo", "win_hi", "mean_r", "mean_r_lo", "mean_r_hi",
-        "net_r_fee0%", "net_r_fee0.02%", "net_r_fee0.1%", "net_r_fee0.25%", "avg_bars"]
+        "net_r_fee0.02%", "net_r_fee0.1%", "net_r_fee0.25%", "avg_bars", "entry_bar_exits"]
 
 
 def load_data(args, cfg):
@@ -40,6 +43,11 @@ def load_data(args, cfg):
         return to_ohlcv(raw, ts_col=ts, unit=unit), Path(args.csv).stem
     p = ohlcv_path(d["root"], d["exchange"], d["market_type"], d["symbol"], d["timeframe"])
     return load_ohlcv(p), f"{d['exchange']}_{symbol_slug(d['symbol'])}_{d['timeframe']}"
+
+
+def resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    return df.resample(rule, label="left", closed="left").agg(agg).dropna()
 
 
 def add_buckets(t: pd.DataFrame) -> pd.DataFrame:
@@ -71,6 +79,9 @@ def main():
     ap.add_argument("--tp", type=float, default=2.0, help="take profit, ATR multiples")
     ap.add_argument("--sl", type=float, default=1.0, help="stop loss, ATR multiples")
     ap.add_argument("--max-bars", type=int, default=48, help="time limit in bars")
+    ap.add_argument("--entry", choices=["stop", "close"], default="stop",
+                    help="stop: stop order at the level; close: market order at the trigger candle's close")
+    ap.add_argument("--resample", help="e.g. 15min, 1h, 4h: aggregate the candles before the study")
     ap.add_argument("--holdout", action="store_true", help="also evaluate the last 30%% (use once, at the end)")
     ap.add_argument("--research-frac", type=float, default=0.7)
     ap.add_argument("--out", default="out/bud")
@@ -78,12 +89,21 @@ def main():
 
     cfg = load_config(args.config)
     df, name = load_data(args, cfg)
+    if args.resample:
+        df = resample_ohlcv(df, args.resample)
+        name += f"_resampled_{args.resample}"
+    name += f"_entry-{args.entry}_tp{args.tp:g}_sl{args.sl:g}_t{args.max_bars}"
     bud_cfg = BudConfig.from_dict(cfg.get("bud"))
     split = df.index[int(len(df) * args.research_frac)]
 
     events = detect_buds(df, bud_cfg)
-    trades = add_buckets(triple_barrier(df, events, args.tp, args.sl, args.max_bars))
-    base = triple_barrier(df, random_entries(df, max(5 * len(events), 5000), seed=1), args.tp, args.sl, args.max_bars)
+    at_close = args.entry == "close"
+    if at_close:  # market order at the trigger candle's close, ATR known at that close
+        events["entry_price"] = df["close"].to_numpy(float)[events["idx"].to_numpy()]
+        events["atr"] = atr_fn(df, bud_cfg.atr_period).to_numpy(float)[events["idx"].to_numpy()]
+    trades = add_buckets(triple_barrier(df, events, args.tp, args.sl, args.max_bars, entry_at_close=at_close))
+    rnd = random_entries(df, max(5 * len(events), 5000), seed=1, at_close=at_close)
+    base = triple_barrier(df, rnd, args.tp, args.sl, args.max_bars, entry_at_close=at_close)
     base["year"] = base["time"].dt.year
 
     periods = [("RESEARCH", trades["time"] < split, base["time"] < split)]
@@ -96,11 +116,13 @@ def main():
         f"# Bud pattern study: {name}",
         "",
         f"Data: {df.index[0]} -> {df.index[-1]} ({len(df)} bars). Research/holdout split at {split}.",
-        f"Trade rules: TP {args.tp} ATR, SL {args.sl} ATR, time limit {args.max_bars} bars. "
+        f"Trade rules: entry = {'market order at the trigger candle close' if at_close else 'stop order at the level'}; "
+        f"TP {args.tp} ATR, SL {args.sl} ATR, time limit {args.max_bars} bars. "
         f"Bud: top > previous {bud_cfg.left} highs, >= {bud_cfg.min_bars} bars strictly below, EMAs {bud_cfg.ema_spans}.",
         "",
         "Columns: win_rate = share of trades reaching TP (with 95% CI); mean_r = average result in units of risk "
-        "(gross, 95% CI); net_r_feeX% = mean R after paying X% per side. "
+        "(gross, 95% CI); net_r_feeX% = mean R after paying X% per side; entry_bar_exits = share of trades "
+        "closed on the entry candle. "
         f"With these barriers a coin flip wins about {args.sl / (args.tp + args.sl):.0%} of the time.",
     ]
     for label, mt, mb in periods:

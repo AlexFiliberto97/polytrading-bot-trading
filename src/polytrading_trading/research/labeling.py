@@ -3,8 +3,11 @@
 Conventions (deliberately conservative):
 - Barriers are set from the entry price with ATR known before entry:
   TP = entry + tp_atr * ATR, SL = entry - sl_atr * ATR (long; mirrored for short).
-- Entry bar: the intrabar order is unknown, so only its close is checked: beyond SL -> stop,
-  beyond TP -> target (exit at that close). Same rule for both, so no side is favoured.
+- Entry bar (stop entries, entry_at_close=False): the intrabar order is unknown, so only its
+  close is checked: beyond SL -> stop, beyond TP -> target. Exits happen AT the barrier price
+  (limit / stop fill), never at the close: closing at a far-away close would inflate results.
+- entry_at_close=True: the trade is opened at the close of bar `idx`; barriers are checked from
+  the next bar. No intrabar ambiguity at all (pass ATR known at that close).
 - Later bars: if both barriers are inside the same bar, it is a stop.
 - Gaps through a barrier exit at the open (worse than the barrier for stops).
 - Time limit: exit at the close of bar entry + max_bars.
@@ -24,22 +27,25 @@ TP, SL, TIME = "tp", "sl", "time"
 
 
 def triple_barrier(
-    df: pd.DataFrame, events: pd.DataFrame, tp_atr: float = 2.0, sl_atr: float = 1.0, max_bars: int = 48
+    df: pd.DataFrame, events: pd.DataFrame, tp_atr: float = 2.0, sl_atr: float = 1.0, max_bars: int = 48,
+    entry_at_close: bool = False,
 ) -> pd.DataFrame:
     """events needs columns: idx, side ('long'/'short'), entry_price, atr. Returns events + outcome columns."""
     parts = []
     for side, ev in events.groupby("side", sort=False):
         d = df if side == "long" else mirror(df)
         entry = ev["entry_price"].to_numpy(float) * (1 if side == "long" else -1)
-        res = _label_long(d, ev["idx"].to_numpy(int), entry, ev["atr"].to_numpy(float), tp_atr, sl_atr, max_bars)
+        res = _label_long(d, ev["idx"].to_numpy(int), entry, ev["atr"].to_numpy(float), tp_atr, sl_atr, max_bars,
+                          entry_at_close)
         parts.append(pd.concat([ev.reset_index(drop=True), res], axis=1))
     out = pd.concat(parts).sort_values("idx").reset_index(drop=True)
     out = out[out["outcome"] != "open"].reset_index(drop=True)
     out["tp_atr"], out["sl_atr"], out["max_bars"] = tp_atr, sl_atr, max_bars
+    out["exit_on_entry_bar"] = out["bars_held"] == 0
     return out
 
 
-def _label_long(df, idx, entry, atr, tp_atr, sl_atr, max_bars) -> pd.DataFrame:
+def _label_long(df, idx, entry, atr, tp_atr, sl_atr, max_bars, entry_at_close=False) -> pd.DataFrame:
     O, H, L, C = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n = len(df)
     k = len(idx)
@@ -55,13 +61,16 @@ def _label_long(df, idx, entry, atr, tp_atr, sl_atr, max_bars) -> pd.DataFrame:
             outcome[e] = "open"
             continue
         # Entry bar: the intrabar order is unknown, so only its close is used (same rule for TP and SL).
-        hi, lo = max(C[t], px), min(C[t], px)
         res = None
-        if C[t] <= sl:
-            res = (SL, t, C[t])
-        elif C[t] >= tp:
-            res = (TP, t, C[t])
+        if entry_at_close:
+            hi = lo = px
         else:
+            hi, lo = max(C[t], px), min(C[t], px)
+            if C[t] <= sl:
+                res = (SL, t, sl)
+            elif C[t] >= tp:
+                res = (TP, t, tp)
+        if res is None:
             for b in range(t + 1, t + max_bars + 1):
                 hit_sl, hit_tp = L[b] <= sl, H[b] >= tp
                 if hit_sl:
@@ -94,8 +103,10 @@ def _label_long(df, idx, entry, atr, tp_atr, sl_atr, max_bars) -> pd.DataFrame:
 
 
 def random_entries(df: pd.DataFrame, n: int, sides=("long", "short"), atr_period: int = 14,
-                   warmup: int = 300, seed: int = 0, exclude: np.ndarray | None = None) -> pd.DataFrame:
-    """Baseline: entries at the open of random bars, ATR of the previous bar."""
+                   warmup: int = 300, seed: int = 0, exclude: np.ndarray | None = None,
+                   at_close: bool = False) -> pd.DataFrame:
+    """Baseline: entries at the open of random bars with the previous bar's ATR,
+    or (at_close=True) at the close of random bars with that bar's ATR."""
     from ..indicators.volatility import atr as atr_fn
 
     rng = np.random.default_rng(seed)
@@ -108,6 +119,7 @@ def random_entries(df: pd.DataFrame, n: int, sides=("long", "short"), atr_period
         pick = np.sort(rng.choice(ok, size=min(n, len(ok)), replace=False))
         rows.append(pd.DataFrame({
             "side": side, "idx": pick, "time": df.index[pick],
-            "entry_price": df["open"].to_numpy(float)[pick], "atr": A[pick - 1],
+            "entry_price": df["close" if at_close else "open"].to_numpy(float)[pick],
+            "atr": A[pick] if at_close else A[pick - 1],
         }))
     return pd.concat(rows).reset_index(drop=True)
