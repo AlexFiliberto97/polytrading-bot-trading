@@ -3,11 +3,11 @@
 # work across assets and timeframes.
 
 data:
-  exchange: bybit          # any ccxt exchange id
+  exchange: binance        # any ccxt exchange id (research data; execution venue decided separately)
   market_type: spot        # spot | swap | future (what the exchange calls it)
   symbol: BTC/USDT
   timeframe: 5m
-  since: "2025-01-01"      # first candle to download (UTC)
+  since: "2018-01-01"      # first candle to download (UTC)
   root: data               # where parquet files are stored
 
 levels:
