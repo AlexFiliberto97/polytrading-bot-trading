@@ -54,6 +54,8 @@ def resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
 def add_buckets(t: pd.DataFrame) -> pd.DataFrame:
     t = t.copy()
     t["length"] = pd.cut(t["n_bars"], [2, 5, 10, 20, 50, 10_000], labels=["3-5", "6-10", "11-20", "21-50", "51+"])
+    t["top_left_strength"] = pd.cut(t["left_strength"], [-1, 5, 20, 100, 500, 10**9],
+                                    labels=["<=5", "6-20", "21-100", "101-500", "500+"])
     t["top_breaks_fast_emas"] = t["top_cross_fast"].map({True: "yes", False: "no"})
     t["trend"] = np.select(
         [t["dist_ema_slow_atr"] > 0, t["dist_ema_slow_atr"] <= 0], ["with (beyond EMA223)", "against"], "n/a"
@@ -83,6 +85,8 @@ def main():
     ap.add_argument("--symbol", help="override data.symbol from the config")
     ap.add_argument("--exchange", help="override data.exchange from the config")
     ap.add_argument("--timeframe", help="override data.timeframe from the config")
+    ap.add_argument("--right-rule", choices=["upper", "inside"], help="override bud.right_rule")
+    ap.add_argument("--min-bars", type=int, help="override bud.min_bars")
     ap.add_argument("--entry", choices=["stop", "close"], default="stop",
                     help="stop: stop order at the level; close: market order at the trigger candle's close")
     ap.add_argument("--resample", help="e.g. 15min, 1h, 4h: aggregate the candles before the study")
@@ -99,6 +103,12 @@ def main():
     if args.resample:
         df = resample_ohlcv(df, args.resample)
         name += f"_resampled_{args.resample}"
+    if args.right_rule:
+        cfg.setdefault("bud", {})["right_rule"] = args.right_rule
+    if args.min_bars:
+        cfg.setdefault("bud", {})["min_bars"] = args.min_bars
+    b = cfg.get("bud", {})
+    name += f"_{b.get('right_rule', 'upper')}_n{b.get('min_bars', 3)}"
     name += f"_entry-{args.entry}_tp{args.tp:g}_sl{args.sl:g}_t{args.max_bars}"
     bud_cfg = BudConfig.from_dict(cfg.get("bud"))
     split = df.index[int(len(df) * args.research_frac)]
@@ -109,7 +119,7 @@ def main():
         events["entry_price"] = df["close"].to_numpy(float)[events["idx"].to_numpy()]
         events["atr"] = atr_fn(df, bud_cfg.atr_period).to_numpy(float)[events["idx"].to_numpy()]
     trades = add_buckets(triple_barrier(df, events, args.tp, args.sl, args.max_bars, entry_at_close=at_close))
-    rnd = random_entries(df, max(5 * len(events), 5000), seed=1, at_close=at_close)
+    rnd = random_entries(df, min(max(5 * len(events), 5000), 50_000), seed=1, at_close=at_close)
     base = triple_barrier(df, rnd, args.tp, args.sl, args.max_bars, entry_at_close=at_close)
     base["year"] = base["time"].dt.year
 
@@ -125,7 +135,8 @@ def main():
         f"Data: {df.index[0]} -> {df.index[-1]} ({len(df)} bars). Research/holdout split at {split}.",
         f"Trade rules: entry = {'market order at the trigger candle close' if at_close else 'stop order at the level'}; "
         f"TP {args.tp} ATR, SL {args.sl} ATR, time limit {args.max_bars} bars. "
-        f"Bud: top > previous {bud_cfg.left} highs, >= {bud_cfg.min_bars} bars strictly below, EMAs {bud_cfg.ema_spans}.",
+        f"Bud: top > previous {bud_cfg.left} high(s), >= {bud_cfg.min_bars} candles never reaching it, "
+        f"right rule '{bud_cfg.right_rule}', EMAs {bud_cfg.ema_spans}.",
         "",
         "Columns: win_rate = share of trades reaching TP (with 95% CI); mean_r = average result in units of risk "
         "(gross, 95% CI); net_r_feeX% = mean R after paying X% per side; entry_bar_exits = share of trades "
@@ -143,6 +154,7 @@ def main():
                       f"win rate {c['win_rate_diff']:+.3f}. |z| < 2 means no evidence of a difference.", ""]
         for by, title in [
             (["side", "length"], "By bud length"),
+            (["side", "top_left_strength"], "How many earlier candles the top exceeds (how 'big' a high it is)"),
             (["side", "top_breaks_fast_emas"], "Top candle breaks fast EMAs (5 & 10)"),
             (["side", "trend"], "Trend context"),
             (["side", "ema_stack"], "EMA stack 5>10>60>223 (mirrored for shorts)"),

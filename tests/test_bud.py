@@ -95,3 +95,29 @@ def test_entry_at_close_starts_on_next_bar():
     ev = pd.DataFrame({"side": ["long"], "idx": [20], "entry_price": [106.0], "atr": [1.0]})
     tr = triple_barrier(df, ev, tp_atr=2, sl_atr=1, max_bars=2, entry_at_close=True)
     assert tr.loc[0, "outcome"] == "tp" and tr.loc[0, "bars_held"] == 2 and tr.loc[0, "r_mult"] == 2.0
+
+
+def test_lower_high_in_downmove_is_a_top_and_nearest_level_triggers_first():
+    from polytrading_trading.patterns.bud import find_triggers
+    # big top at 120, then a lower high at 110 followed by 4 lower candles, then a candle to 112
+    H = np.array([100, 105, 120, 115, 108, 110, 107, 106, 105, 104, 112], float)
+    L = H - 2
+    pairs = find_triggers(H, L, BudConfig(left=1, min_bars=3))
+    assert pairs == [(5, 10)]  # 110 broken by the last candle; 120 still live
+
+
+def test_reaching_the_top_kills_it():
+    from polytrading_trading.patterns.bud import find_triggers
+    H = np.array([100, 110, 105, 110, 104, 103, 102, 111], float)  # bar 3 touches 110 exactly
+    pairs = find_triggers(H, H - 2, BudConfig(left=1, min_bars=3))
+    assert pairs == [(3, 7)]  # bar 1 is dead; bar 3 (equal high, but > bar 2) is the live top
+
+
+def test_inside_rule_requires_lows_above_the_top_candle_low():
+    from polytrading_trading.patterns.bud import find_triggers
+    H = np.array([100, 110, 108, 107, 108, 112], float)
+    L_inside = np.array([98, 100, 101, 102, 101, 105], float)
+    L_broken = np.array([98, 100, 101, 99, 101, 105], float)  # bar 3 goes below the top candle's low
+    assert find_triggers(H, L_inside, BudConfig(min_bars=3, right_rule="inside")) == [(1, 5)]
+    assert find_triggers(H, L_broken, BudConfig(min_bars=3, right_rule="inside")) == []
+    assert find_triggers(H, L_broken, BudConfig(min_bars=3, right_rule="upper")) == [(1, 5)]

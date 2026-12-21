@@ -2,10 +2,17 @@
 
 Long version
 ------------
-1. **Top**: bar j makes a local high, strictly above the previous ``left`` highs.
-2. **Bud**: the following bars all stay *strictly* below that high (at least ``min_bars``).
-3. **Trigger**: the first bar t whose high exceeds the top. Entry = buy-stop at the top,
-   or the open of bar t if it gaps above it.
+1. **Top**: a bar whose high is strictly above the previous ``left`` highs (default 1:
+   simply higher than the previous candle).
+2. **Live level**: the top stays "live" as long as no later candle *reaches* its high
+   (a later high >= top kills it; a higher candle becomes the new top). Several tops can be
+   live at once, stacked above each other (e.g. lower highs in a down-move).
+   With ``right_rule="inside"`` the later candles must also stay above the top candle's low
+   (both shadows inside its range: mother bar + inside bars).
+3. **Trigger**: the first candle whose high exceeds a live top that has at least ``min_bars``
+   candles after it. Entry = buy-stop at the top, or the open if the candle gaps above it.
+   If one candle breaks several qualifying tops, the event is the first one crossed
+   (the lowest), which is where the stop order would fill.
 
 Short is the exact mirror (local low, bars staying above it, break below). It is
 implemented by mirroring prices (high <-> -low), so both sides share one code path.
@@ -21,7 +28,6 @@ from dataclasses import dataclass, fields
 
 import numpy as np
 import pandas as pd
-from numpy.lib.stride_tricks import sliding_window_view
 
 from ..indicators.trend import ema
 from ..indicators.volatility import atr as atr_fn
@@ -29,9 +35,10 @@ from ..indicators.volatility import atr as atr_fn
 
 @dataclass
 class BudConfig:
-    left: int = 5               # the top must exceed this many previous highs
+    left: int = 1               # the top must exceed this many previous highs
     min_bars: int = 3           # minimum bud length (bars after the top, before the trigger)
-    max_bars: int = 300         # longest bud considered (lookback window)
+    max_bars: int | None = None # optional cap on bud length
+    right_rule: str = "upper"   # "upper": later highs stay below the top; "inside": also lows above its low
     ema_spans: tuple = (5, 10, 60, 223)
     atr_period: int = 14
     near_atr: float = 0.25      # a bud bar is "near the top" if its high is within this distance
@@ -82,37 +89,47 @@ def detect_buds(df: pd.DataFrame, config: BudConfig | dict | None = None, sides=
     return pd.concat(out).sort_values(["idx", "side"]).reset_index(drop=True)
 
 
+def find_triggers(H: np.ndarray, L: np.ndarray, cfg: BudConfig) -> list[tuple[int, int]]:
+    """(top index j, trigger index t) pairs, scanning bars in order with a stack of live tops.
+
+    Only uses bars <= t to decide about bar t (no look-ahead).
+    """
+    if cfg.min_bars < 1:
+        raise ValueError("min_bars must be >= 1")
+    if cfg.right_rule not in ("upper", "inside"):
+        raise ValueError("right_rule must be 'upper' or 'inside'")
+    stack: list[int] = []  # live tops, highs strictly decreasing from bottom to top of stack
+    out = []
+    for t in range(len(H)):
+        h = H[t]
+        chosen = None
+        while stack and H[stack[-1]] <= h:  # reached (>=) -> no longer live; popped lowest first
+            j = stack.pop()
+            if chosen is not None or h <= H[j]:
+                continue
+            nb = t - 1 - j
+            if nb < cfg.min_bars or (cfg.max_bars is not None and nb > cfg.max_bars):
+                continue
+            if j < cfg.left or not H[j] > H[j - cfg.left:j].max():
+                continue
+            if cfg.right_rule == "inside" and nb > 0 and not L[j + 1:t].min() > L[j]:
+                continue
+            chosen = j
+        if chosen is not None:
+            out.append((chosen, t))
+        stack.append(t)
+    return out
+
+
 def _detect_long(df: pd.DataFrame, cfg: BudConfig) -> pd.DataFrame:
     a = _arrays(df, cfg)
     H, L, O, C, A = a["high"], a["low"], a["open"], a["close"], a["atr"]
-    n, W = len(df), cfg.max_bars
-    if n < cfg.left + cfg.min_bars + 3:
-        return pd.DataFrame()
-
-    # For each bar t: the LAST bar j in [t-W, t-1] holding the window maximum.
-    Hp = np.concatenate([np.full(W, -np.inf), H])
-    win = sliding_window_view(Hp, W)[:n]               # win[t] = H[t-W .. t-1]
-    last_arg = W - 1 - np.argmax(win[:, ::-1], axis=1)
-    j_all = np.arange(n) - W + last_arg
-    top_all = win[np.arange(n), last_arg]
-    nb_all = np.arange(n) - 1 - j_all
-
-    # local-max condition on the left of j
-    Lp = np.concatenate([np.full(cfg.left, np.inf), H])
-    left_max = sliding_window_view(Lp, cfg.left)[:n].max(axis=1)  # left_max[j] = max H[j-left .. j-1]
-    left_max = np.where(np.arange(n) < cfg.left, np.inf, left_max)
-
-    cand = np.flatnonzero(
-        (j_all >= 0) & (nb_all >= cfg.min_bars) & (H > top_all) & np.isfinite(top_all)
-    )
+    pairs = find_triggers(H, L, cfg)
     rows = []
     e = {s: a[f"ema{s}"] for s in cfg.ema_spans}
     fast = cfg.ema_spans[:2]
     mid, slow = cfg.ema_spans[2], cfg.ema_spans[3]
-    for t in cand:
-        j = j_all[t]
-        if not H[j] > left_max[j]:
-            continue
+    for j, t in pairs:
         atr = A[t - 1]
         if not np.isfinite(atr) or atr <= 0:
             continue
@@ -123,6 +140,9 @@ def _detect_long(df: pd.DataFrame, cfg: BudConfig) -> pd.DataFrame:
         f1, f2 = e[fast[0]], e[fast[1]]
         fmax_j, fmin_j = max(f1[j], f2[j]), min(f1[j], f2[j])
         p = t - 1
+        k = j - 1
+        while k >= 0 and H[k] < top and j - k <= 5000:
+            k -= 1
         rows.append({
             "idx": t,
             "time": df.index[t],
@@ -134,6 +154,7 @@ def _detect_long(df: pd.DataFrame, cfg: BudConfig) -> pd.DataFrame:
             "atr_pct": atr / abs(C[p]),
             # --- shape ---
             "n_bars": t - 1 - j,
+            "left_strength": j - 1 - k,                      # bars before the top that are lower (capped 5000)
             "depth_atr": (top - bl.min()) / atr,             # how far price pulled back
             "range_atr": (bh.max() - bl.min()) / atr,        # tightness of the bud
             "gap_to_top_atr": (top - bh.max()) / atr,        # closest approach without touching

@@ -35,9 +35,12 @@ If Bybit refuses the download from your country, set `exchange: binance` in `con
 
 ## "Bud" pattern study (`scripts/study_bud.py`)
 
-- **Pattern** (long; short is the mirror): a top higher than the previous `left` highs, followed by
-  at least `min_bars` candles staying strictly below it; trigger = first candle above the top,
-  entry with a stop order at the top (or at the open on a gap).
+- **Pattern** (long; short is the mirror): a top = candle with a high above the previous `left`
+  candle(s) (default 1). It stays *live* until a later candle reaches its high; several tops can be
+  live at once (stack). Trigger = first candle breaking a live top that has at least `min_bars`
+  candles after it; entry with a stop order at the top (or at the open on a gap).
+  `right_rule: inside` also requires the later candles' lows to stay above the top candle's low.
+  `left_strength` (how many earlier candles the top exceeds) measures how "big" the high is.
 - **Features** per event (known before entry): bud length, depth, tightness, closest approach to the
   top, candles near the top, whether the top candle broke EMA 5/10, how the bud leaned on the EMAs,
   distance from EMA 60/223, EMA stack alignment, hour, weekday.

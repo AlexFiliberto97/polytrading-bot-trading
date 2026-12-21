@@ -26,9 +26,10 @@ levels:
   near_atr: 0.5            # radius for the "levels nearby" feature
 
 bud:
-  left: 5                  # the top must exceed this many previous highs
-  min_bars: 3              # minimum candles staying strictly below the top
-  max_bars: 300            # longest bud considered
+  left: 1                  # the top must exceed this many previous highs (1 = higher than the previous candle)
+  min_bars: 3              # minimum candles that never reach the top before the trigger
+  max_bars: null           # optional cap on bud length
+  right_rule: upper        # upper: later highs stay below the top | inside: also lows stay above the top candle's low
   ema_spans: [5, 10, 60, 223]
   atr_period: 14
   near_atr: 0.25           # a bud candle "near the top" is within this distance
