@@ -47,3 +47,68 @@ def plot_buckets(trades: pd.DataFrame, base: pd.DataFrame, by: str, path, title:
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
+
+
+TP_COLOR, SL_COLOR, LEVEL_COLOR = "#008a17", "#ec4647", "#257de0"
+EMA_COLORS = {5: "#f2a600", 10: "#f47230", 60: "#6a4ce2", 223: "#191919"}
+
+
+def plot_event_grid(df: pd.DataFrame, trades: pd.DataFrame, path, ema_spans=(5, 10, 60, 223),
+                    ncols: int = 3, pad_left: int = 15, pad_right: int = 8, max_window: int = 220,
+                    title: str = "") -> None:
+    """One small candle chart per trade: top candle, bud candles (shaded), level, trigger,
+    entry, TP / SL lines until the exit, EMAs."""
+    from ..indicators.trend import ema
+
+    E = {s: ema(df["close"], s).to_numpy(float) for s in ema_spans}
+    O, H, L, C = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    n = len(trades)
+    nrows = int(np.ceil(n / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(5.2 * ncols, 3.6 * nrows), dpi=110, squeeze=False)
+    top_pos = df.index.get_indexer(pd.DatetimeIndex(trades["top_time"]))
+    for ax, (_, tr), j in zip(axes.flat, trades.iterrows(), top_pos):
+        t, x_exit = int(tr["idx"]), int(tr["exit_idx"])
+        a = max(0, j - pad_left, x_exit + pad_right - max_window)
+        b = min(len(df) - 1, x_exit + pad_right)
+        x = np.arange(a, b + 1)
+        up = C[x] >= O[x]
+        ax.vlines(x, L[x], H[x], color=MUTED, lw=0.7)
+        ax.vlines(x[up], O[x][up], C[x][up], color="#9c9c9c", lw=3)
+        ax.vlines(x[~up], C[x][~up], O[x][~up], color="#3a3a3a", lw=3)
+        for s in ema_spans:
+            ax.plot(x, E[s][x], color=EMA_COLORS.get(s, MUTED), lw=0.9, alpha=0.85, label=f"EMA {s}")
+        ax.axvspan(j + 0.5, t - 0.5, color=LEVEL_COLOR, alpha=0.08, lw=0)          # bud candles
+        ax.axvspan(j - 0.5, j + 0.5, color=LEVEL_COLOR, alpha=0.18, lw=0)          # top candle
+        ax.hlines(tr["level"], j, t, color=LEVEL_COLOR, lw=1.4, ls="--")
+        ax.plot([t], [tr["entry_price"]], marker=">" if tr["side"] == "long" else "<", color=INK, ms=8)
+        sgn = 1 if tr["side"] == "long" else -1
+        tp = tr["entry_price"] + sgn * tr["tp_atr"] * tr["atr"]
+        sl = tr["entry_price"] - sgn * tr["sl_atr"] * tr["atr"]
+        ax.hlines(tp, t, x_exit, color=TP_COLOR, lw=1.2)
+        ax.hlines(sl, t, x_exit, color=SL_COLOR, lw=1.2)
+        ax.plot([x_exit], [tr["exit_price"]], marker="x", color=INK, ms=7)
+        res = {"tp": "TARGET", "sl": "STOP", "time": "TIME"}[tr["outcome"]]
+        ax.set_title(f"{tr['side'].upper()} {pd.Timestamp(tr['time']).strftime('%Y-%m-%d %H:%M')}  "
+                     f"bud {int(tr['n_bars'])}  top>{int(tr['left_strength'])}  {res} {tr['r_mult']:+.1f}R",
+                     fontsize=8.5, color=INK, loc="left")
+        ax.tick_params(labelsize=6.5, colors=MUTED)
+        ax.set_xticks([])
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        ax.grid(axis="y", color=GRID, lw=0.5)
+    for ax in list(axes.flat)[n:]:
+        ax.axis("off")
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    handles += [Line2D([], [], color=LEVEL_COLOR, ls="--", label="bud level"),
+                Patch(color=LEVEL_COLOR, alpha=0.18, label="top candle"),
+                Patch(color=LEVEL_COLOR, alpha=0.08, label="bud candles"),
+                Line2D([], [], color=TP_COLOR, label="target"), Line2D([], [], color=SL_COLOR, label="stop"),
+                Line2D([], [], marker=">", color=INK, ls="", label="entry"),
+                Line2D([], [], marker="x", color=INK, ls="", label="exit")]
+    fig.legend(handles=handles, loc="lower center", ncol=6, fontsize=8, frameon=False)
+    fig.suptitle(title + "   (top>N = the top exceeds the previous N candles)", fontsize=10, color=INK, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+    fig.savefig(path)
+    plt.close(fig)
