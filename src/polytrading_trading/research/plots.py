@@ -21,7 +21,8 @@ def plot_buckets(trades: pd.DataFrame, base: pd.DataFrame, by: str, path, title:
     fig, ax = plt.subplots(figsize=(9, 5.2), dpi=130)
     cats = list(trades[by].cat.categories) if hasattr(trades[by], "cat") else sorted(trades[by].unique())
     x = np.arange(len(cats))
-    for k, (side, color) in enumerate((("long", LONG), ("short", SHORT))):
+    sides = [sc for sc in (("long", LONG), ("short", SHORT)) if (trades["side"] == sc[0]).any()]
+    for k, (side, color) in enumerate(sides):
         tb = table(trades[trades["side"] == side], by).reindex(cats)
         xs = x + (k - 0.5) * 0.25
         m = tb["mean_r"].astype(float)

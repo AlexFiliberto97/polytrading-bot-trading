@@ -37,7 +37,7 @@ def main():
     ap.add_argument("--tp", type=float, default=2.0)
     ap.add_argument("--sl", type=float, default=1.0)
     ap.add_argument("--max-bars", type=int, default=48)
-    ap.add_argument("--side", choices=["long", "short"])
+    ap.add_argument("--side", choices=["long", "short"], default="long")
     ap.add_argument("--min-len", type=int, default=0, help="only buds with at least this many candles")
     ap.add_argument("--max-len", type=int, default=10**9)
     ap.add_argument("--min-strength", type=int, default=0, help="only tops exceeding at least N earlier candles")
@@ -65,7 +65,7 @@ def main():
     bud_cfg = BudConfig.from_dict(b)
     df_research = df.iloc[: int(len(df) * args.research_frac)]
 
-    ev = detect_buds(df_research, bud_cfg)
+    ev = detect_buds(df_research, bud_cfg, sides=(args.side,))
     ev = ev[(ev["n_bars"] >= args.min_len) & (ev["n_bars"] <= args.max_len) & (ev["left_strength"] >= args.min_strength)]
     if args.side:
         ev = ev[ev["side"] == args.side]

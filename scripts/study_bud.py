@@ -67,6 +67,17 @@ def add_buckets(t: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
+def mfe_table(t: pd.DataFrame, b: pd.DataFrame) -> str:
+    rows = {}
+    for label, d in (("bud", t), ("random", b)):
+        for side, g in d[d["outcome"] == "sl"].groupby("side"):
+            m = g["mfe_atr"]
+            rows[f"{label} / {side}"] = {"stopped trades": len(g), "MFE >= 0.5": (m >= 0.5).mean(),
+                                         "MFE >= 1": (m >= 1).mean(), "MFE >= 1.5": (m >= 1.5).mean(),
+                                         "median MFE": m.median()}
+    return pd.DataFrame(rows).T.to_markdown(floatfmt=".3f")
+
+
 def fmt(df: pd.DataFrame) -> str:
     cols = [c for c in COLS if c in df.columns]
     d = df[cols].astype(float).copy()
@@ -87,6 +98,8 @@ def main():
     ap.add_argument("--timeframe", help="override data.timeframe from the config")
     ap.add_argument("--right-rule", choices=["upper", "inside"], help="override bud.right_rule")
     ap.add_argument("--min-bars", type=int, help="override bud.min_bars")
+    ap.add_argument("--sides", nargs="+", choices=["long", "short"], default=["long"],
+                    help="which sides to study (default: long only)")
     ap.add_argument("--entry", choices=["stop", "close"], default="stop",
                     help="stop: stop order at the level; close: market order at the trigger candle's close")
     ap.add_argument("--resample", help="e.g. 15min, 1h, 4h: aggregate the candles before the study")
@@ -113,13 +126,13 @@ def main():
     bud_cfg = BudConfig.from_dict(cfg.get("bud"))
     split = df.index[int(len(df) * args.research_frac)]
 
-    events = detect_buds(df, bud_cfg)
+    events = detect_buds(df, bud_cfg, sides=tuple(args.sides))
     at_close = args.entry == "close"
     if at_close:  # market order at the trigger candle's close, ATR known at that close
         events["entry_price"] = df["close"].to_numpy(float)[events["idx"].to_numpy()]
         events["atr"] = atr_fn(df, bud_cfg.atr_period).to_numpy(float)[events["idx"].to_numpy()]
     trades = add_buckets(triple_barrier(df, events, args.tp, args.sl, args.max_bars, entry_at_close=at_close))
-    rnd = random_entries(df, min(max(5 * len(events), 5000), 50_000), seed=1, at_close=at_close)
+    rnd = random_entries(df, min(max(5 * len(events), 5000), 50_000), sides=tuple(args.sides), seed=1, at_close=at_close)
     base = triple_barrier(df, rnd, args.tp, args.sl, args.max_bars, entry_at_close=at_close)
     base["year"] = base["time"].dt.year
 
@@ -164,6 +177,11 @@ def main():
         ]:
             lines += [f"### {title}", "", fmt(table(t, by)), ""]
         lines += ["### Random baseline by year", "", fmt(table(b, ["side", "year"])), ""]
+        lines += ["### How far stopped trades went in our favour before stopping out (MFE, in ATR)", "",
+                  "Share of stopped trades whose best price reached at least X ATR in our favour first. "
+                  "High values mean a trailing / break-even stop could have saved many of them. "
+                  "(Entry candle counted only up to its close, so these are slight underestimates.)", "",
+                  mfe_table(t, b), ""]
         if label == "RESEARCH":
             plot_buckets(t, b, "length", out / "by_length.png", title=f"{name} - research period")
 
