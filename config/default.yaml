@@ -24,3 +24,11 @@ levels:
   max_age_bars: null       # optional hard age limit
   score_decay_bars: 2000   # recency decay used in the heuristic strength score
   near_atr: 0.5            # radius for the "levels nearby" feature
+
+bud:
+  left: 5                  # the top must exceed this many previous highs
+  min_bars: 3              # minimum candles staying strictly below the top
+  max_bars: 300            # longest bud considered
+  ema_spans: [5, 10, 60, 223]
+  atr_period: 14
+  near_atr: 0.25           # a bud candle "near the top" is within this distance
