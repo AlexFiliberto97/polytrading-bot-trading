@@ -45,6 +45,7 @@ def summarize(trades: pd.DataFrame, fees=DEFAULT_FEES) -> dict:
         "mean_r_hi": r.mean() + 1.96 * se,
         "avg_bars": trades["bars_held"].mean(),
         "avg_mfe_atr": trades["mfe_atr"].mean(),
+        "atr_pct": float((trades["atr"] / trades["entry_price"].abs()).mean() * 100),
         "entry_bar_exits": float(trades["exit_on_entry_bar"].mean()) if "exit_on_entry_bar" in trades else np.nan,
     }
     for f in fees:

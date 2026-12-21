@@ -6,6 +6,7 @@
     python scripts/study_bud.py --tp 2 --sl 1 --max-bars 48
     python scripts/study_bud.py --entry close           # enter at the trigger candle's close (no intrabar ambiguity)
     python scripts/study_bud.py --resample 1h           # build 15m / 1h / 4h candles from the stored data
+    python scripts/study_bud.py --symbol SOL/USDT        # any symbol already downloaded with fetch_data.py
     python scripts/study_bud.py --holdout               # ONLY at the very end: also evaluates the last 30%
 
 Writes out/bud/<name>/: report.md, trades.parquet, baseline.parquet, by_length.png
@@ -29,7 +30,7 @@ from polytrading_trading.research.plots import plot_buckets
 from polytrading_trading.research.stats import compare, table
 
 COLS = ["n", "win_rate", "win_lo", "win_hi", "mean_r", "mean_r_lo", "mean_r_hi",
-        "net_r_fee0.02%", "net_r_fee0.1%", "net_r_fee0.25%", "avg_bars", "entry_bar_exits"]
+        "net_r_fee0.02%", "net_r_fee0.1%", "net_r_fee0.25%", "avg_bars", "entry_bar_exits", "atr_pct"]
 
 
 def load_data(args, cfg):
@@ -79,6 +80,9 @@ def main():
     ap.add_argument("--tp", type=float, default=2.0, help="take profit, ATR multiples")
     ap.add_argument("--sl", type=float, default=1.0, help="stop loss, ATR multiples")
     ap.add_argument("--max-bars", type=int, default=48, help="time limit in bars")
+    ap.add_argument("--symbol", help="override data.symbol from the config")
+    ap.add_argument("--exchange", help="override data.exchange from the config")
+    ap.add_argument("--timeframe", help="override data.timeframe from the config")
     ap.add_argument("--entry", choices=["stop", "close"], default="stop",
                     help="stop: stop order at the level; close: market order at the trigger candle's close")
     ap.add_argument("--resample", help="e.g. 15min, 1h, 4h: aggregate the candles before the study")
@@ -88,6 +92,9 @@ def main():
     args = ap.parse_args()
 
     cfg = load_config(args.config)
+    for k in ("symbol", "exchange", "timeframe"):
+        if getattr(args, k):
+            cfg["data"][k] = getattr(args, k)
     df, name = load_data(args, cfg)
     if args.resample:
         df = resample_ohlcv(df, args.resample)
@@ -122,7 +129,7 @@ def main():
         "",
         "Columns: win_rate = share of trades reaching TP (with 95% CI); mean_r = average result in units of risk "
         "(gross, 95% CI); net_r_feeX% = mean R after paying X% per side; entry_bar_exits = share of trades "
-        "closed on the entry candle. "
+        "closed on the entry candle; atr_pct = average ATR as % of price (fee drag in R = 2 x fee / (SL x atr_pct)). "
         f"With these barriers a coin flip wins about {args.sl / (args.tp + args.sl):.0%} of the time.",
     ]
     for label, mt, mb in periods:
